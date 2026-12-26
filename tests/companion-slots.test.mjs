@@ -1717,3 +1717,305 @@ test('sanitizeOverviewSlotResponse preserves valid row iconTone and OverviewSlot
   ui.dispose();
 });
 
+test('openCompanionSidecarPane opens sidecar in one step via Overview Plugins hover, async Radix + without double-toggle, and More actions Plugins submenu', async () => {
+  const uiSrc = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
+
+  const runScenario = async scenario => {
+    let toggleAuxClicks = 0;
+    let sidecarClicks = 0;
+    let newTabDirectClicks = 0;
+    let hoverEvents = 0;
+    let pointerDownEvents = 0;
+    let overviewPluginsMenuOpen = false;
+    let moreMenuOpen = false;
+    let morePluginsSubOpen = false;
+    let radixMenuOpen = false;
+    let radixMenuState = 'closed';
+
+    class FakeEvent {
+      constructor(type, init = {}) { this.type = type; Object.assign(this, init); }
+    }
+
+    const makeEl = (tag = 'div', props = {}) => {
+      const attrs = props.attrs || {};
+      const el = {
+        tagName: tag.toUpperCase(),
+        textContent: props.textContent || '',
+        children: props.children || [],
+        childNodes: props.children || [],
+        dataset: props.dataset || {},
+        style: { setProperty: () => {}, removeProperty: () => {}, getPropertyValue: () => '' },
+        parentElement: null,
+        isConnected: true,
+        getAttribute: props.getAttribute || (k => (Object.hasOwn(attrs, k) ? attrs[k] : null)),
+        hasAttribute: k => Object.hasOwn(attrs, k) && attrs[k] !== false && attrs[k] !== null,
+        setAttribute: (k, v) => { attrs[k] = String(v); },
+        removeAttribute: k => { delete attrs[k]; },
+        toggleAttribute: (k, force) => { const on = force !== undefined ? Boolean(force) : !Object.hasOwn(attrs, k); if (on) attrs[k] = ''; else delete attrs[k]; return on; },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        classList: { add: () => {}, remove: () => {}, toggle: () => false, contains: () => false },
+        matches: props.matches || (() => false),
+        closest: props.closest || (() => null),
+        querySelector: props.querySelector || (() => null),
+        querySelectorAll: props.querySelectorAll || (() => []),
+        append: () => {},
+        appendChild: () => {},
+        insertBefore: c => c,
+        remove: () => {},
+        dispatchEvent: props.dispatchEvent || (() => true),
+        click: props.click || (() => {})
+      };
+      return el;
+    };
+
+    const gitGraphItem = makeEl('div', {
+      attrs: { role: 'menuitem', 'data-radix-collection-item': '' },
+      textContent: 'Git Graph',
+      click: () => { sidecarClicks += 1; }
+    });
+
+    const toggleAuxBtn = makeEl('button', {
+      attrs: { 'data-testid': 'toggle-aux-sidebar' },
+      click: () => { toggleAuxClicks += 1; }
+    });
+
+    const pluginsRow = makeEl('div', {
+      attrs: { 'data-testid': 'overview-panel-row-plugins', role: 'button' },
+      textContent: 'extension插件',
+      dispatchEvent: ev => {
+        if (ev?.type === 'pointerenter' || ev?.type === 'mouseover' || ev?.type === 'mouseenter') {
+          hoverEvents += 1;
+          if (scenario === 'overview-plugins-hover') overviewPluginsMenuOpen = true;
+        }
+        return true;
+      }
+    });
+
+    const overviewPanel = makeEl('div', {
+      attrs: { 'data-testid': 'overview-panel' },
+      querySelectorAll: sel => (scenario === 'overview-plugins-hover' && sel.includes('overview-panel-row-') ? [pluginsRow] : [])
+    });
+
+    const morePluginsItem = makeEl('div', {
+      attrs: { role: 'menuitem', 'data-radix-collection-item': '' },
+      textContent: '插件',
+      dispatchEvent: ev => {
+        if (ev?.type === 'pointerenter' || ev?.type === 'mouseover' || ev?.type === 'mouseenter') {
+          hoverEvents += 1;
+          if (scenario === 'more-actions-plugins') morePluginsSubOpen = true;
+        }
+        return true;
+      }
+    });
+
+    const moreBtn = makeEl('button', {
+      attrs: { 'data-testid': 'titlebar-more-actions', 'aria-haspopup': 'menu', 'data-state': 'closed' },
+      dispatchEvent: ev => {
+        if (ev?.type === 'pointerdown') {
+          pointerDownEvents += 1;
+          if (scenario === 'more-actions-plugins') {
+            moreBtn.setAttribute('data-state', 'open');
+            moreMenuOpen = true;
+          }
+        }
+        return true;
+      }
+    });
+
+    const pathH = makeEl('path', { attrs: { d: 'M5 12h14' } });
+    const pathV = makeEl('path', { attrs: { d: 'M12 5v14' } });
+    const plusSvg = makeEl('svg', {
+      children: [pathH, pathV],
+      querySelectorAll: sel => (sel === 'path' ? [pathH, pathV] : [])
+    });
+    const newTabBtn = makeEl('button', {
+      attrs: { 'aria-haspopup': 'menu', 'data-state': 'closed' },
+      children: [plusSvg],
+      getAttribute: k => (k === 'aria-haspopup' ? 'menu' : (k === 'data-state' ? radixMenuState : null)),
+      querySelector: sel => (sel === 'svg' ? plusSvg : null),
+      dispatchEvent: ev => {
+        if (ev?.type === 'pointerdown') {
+          pointerDownEvents += 1;
+          setTimeout(() => {
+            radixMenuState = 'open';
+            newTabBtn.setAttribute('data-state', 'open');
+            radixMenuOpen = true;
+          }, 25);
+        }
+        return true;
+      },
+      click: () => { newTabDirectClicks += 1; }
+    });
+
+    const tabStrip = makeEl('div', { children: [] });
+    const tabBar = makeEl('div', {
+      querySelector: sel => (sel.includes('overflow-x-auto') ? tabStrip : null),
+      querySelectorAll: sel => (scenario === 'radix-async-plus' && sel.includes('button') ? [newTabBtn] : [])
+    });
+    const isAuxOpen = scenario === 'radix-async-plus';
+    const nativeAux = makeEl('div', {
+      querySelector: sel => (sel.includes('border-b') ? tabBar : null)
+    });
+    nativeAux.offsetWidth = isAuxOpen ? 420 : 0;
+    nativeAux.clientWidth = isAuxOpen ? 420 : 0;
+    nativeAux.getBoundingClientRect = () => ({ width: isAuxOpen ? 420 : 0, left: isAuxOpen ? 700 : 1120, right: 1120 });
+
+    const auxSplit = makeEl('div', { children: [{}, {}, nativeAux] });
+    auxSplit.clientWidth = 1120;
+    auxSplit.getBoundingClientRect = () => ({ width: 1120, left: 0, right: 1120 });
+
+    const docBody = makeEl('body', {
+      querySelectorAll: sel => {
+        if (scenario === 'more-actions-plugins' && moreMenuOpen && !morePluginsSubOpen && sel.includes('[role="menuitem"]')) {
+          return [morePluginsItem];
+        }
+        return [];
+      }
+    });
+
+    const doc = {
+      readyState: 'complete',
+      visibilityState: 'visible',
+      documentElement: makeEl('html'),
+      body: docBody,
+      head: makeEl('head'),
+      createElement: t => makeEl(t),
+      createElementNS: (_, t) => makeEl(t),
+      createTextNode: t => ({ textContent: t }),
+      getElementById: () => null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => true,
+      querySelector: sel => {
+        if (sel === '[data-testid="aux-pane-split"]') return auxSplit;
+        if (sel === '[data-testid="toggle-aux-sidebar"]') return toggleAuxBtn;
+        if (sel === '[data-testid="overview-panel"]') return scenario === 'overview-plugins-hover' ? overviewPanel : null;
+        if (sel === '[data-testid="titlebar-more-actions"]') return scenario === 'more-actions-plugins' ? moreBtn : null;
+        return null;
+      },
+      querySelectorAll: sel => {
+        if (scenario === 'overview-plugins-hover' && overviewPluginsMenuOpen && sel.includes('[role="menuitem"]')) {
+          return [gitGraphItem];
+        }
+        if (scenario === 'more-actions-plugins' && morePluginsSubOpen && sel.includes('[role="menuitem"]')) {
+          return [gitGraphItem];
+        }
+        if (scenario === 'more-actions-plugins' && moreMenuOpen && !morePluginsSubOpen && sel.includes('[role="menuitem"]')) {
+          return [morePluginsItem];
+        }
+        if (scenario === 'radix-async-plus' && radixMenuOpen && sel.includes('[data-radix-collection-item]')) {
+          return [gitGraphItem];
+        }
+        return [];
+      }
+    };
+
+    let capturedEnv = null;
+    const settingsObj = {
+      enabled: true,
+      language: 'zh-CN',
+      contextRing: false,
+      composerGitBar: false,
+      trustedCompanionSlots: ['antigravity-git-worktree'],
+      disabledCompanionSlots: []
+    };
+
+    const ctx = vm.createContext({
+      document: doc,
+      window: null,
+      PointerEvent: FakeEvent,
+      MouseEvent: FakeEvent,
+      KeyboardEvent: FakeEvent,
+      location: { pathname: '/c/conv-onestep-1', href: 'app://local/c/conv-onestep-1', search: '' },
+      navigator: { language: 'zh-CN' },
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+      ResizeObserver: class { observe() {} disconnect() {} },
+      getComputedStyle: () => ({ display: 'flex', flexDirection: 'column', visibility: 'visible' }),
+      AbortController, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {}, queueMicrotask,
+      Date, JSON, Map, Set, WeakMap, Symbol, Promise, URL, Math, Number, String, Boolean, Array, Object, RegExp, Error, console,
+      HC: props => ({ type: 'popover', props, children: props.children }),
+      IC: props => ({ type: 'popover-trigger', props, children: props.children }),
+      JC: props => ({ type: 'popover-content', props, children: props.children }),
+      React: {
+        Fragment: Symbol('Fragment'),
+        createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+        useState: init => [typeof init === 'function' ? init() : init, () => {}],
+        useRef: init => ({ current: init }),
+        useMemo: fn => fn(),
+        useSyncExternalStore: (_, snap) => snap(),
+        useEffect: () => {}
+      },
+      ReactDOM: { createRoot: () => ({ render: () => {}, unmount: () => {} }) },
+      __agyNativeAdapter: {
+        wrap: el => el,
+        fiber: () => null,
+        composerCascadeId: () => 'conv-onestep-1',
+        installPage: () => true,
+        router: () => ({ navigate: async () => {} }),
+        overview: () => null
+      },
+      __agyInitialSettings: settingsObj,
+      __agyPanels: env => {
+        capturedEnv = env;
+        return { Page: () => null, Sidebar: () => null, QuickPopover: () => null, dispose: () => {} };
+      },
+      __agyPowertoolsHost: raw => {
+        const req = JSON.parse(raw);
+        queueMicrotask(() => {
+          let reply = { ok: true };
+          if (req.method === 'settings.get') reply = settingsObj;
+          else if (req.method === 'state') reply = { conversationId: 'conv-onestep-1', workspace: { path: '/tmp/ws' }, turns: [], requests: [] };
+          else if (req.method === 'companionSlots.action') {
+            reply = {
+              enabled: true,
+              ok: true,
+              refresh: false,
+              openSidecar: { modId: 'antigravity-git-worktree', displayName: 'Git Graph', title: 'Git Graph', sidecarId: 'panel' }
+            };
+          }
+          ctx.__agyPowertoolsReceive?.(req.id, reply);
+        });
+      }
+    });
+    ctx.window = ctx;
+    try {
+      vm.runInContext(uiSrc, ctx);
+      await new Promise(r => setImmediate(r));
+      assert.ok(capturedEnv, 'Panels env must be captured');
+
+      await capturedEnv.runCompanionSlotAction({
+        slot: 'overview',
+        modId: 'antigravity-git-worktree',
+        providerId: 'git-worktree',
+        conversationId: 'conv-onestep-1',
+        actionId: 'open-panel',
+        rowId: '/tmp/ws'
+      });
+    } finally {
+      ctx.__agyPowertools?.dispose?.();
+    }
+    return { toggleAuxClicks, sidecarClicks, newTabDirectClicks, hoverEvents, pointerDownEvents };
+  };
+
+  // 1. Overview > 插件 hover submenu opens Git Graph directly without toggling sidebar blindly
+  const ovRes = await runScenario('overview-plugins-hover');
+  assert.equal(ovRes.sidecarClicks, 1, 'Overview > 插件 submenu must click Git Graph');
+  assert.equal(ovRes.hoverEvents >= 1, true, 'Overview Plugins row must receive hover events');
+  assert.equal(ovRes.toggleAuxClicks, 0, 'Must not blindly call toggle-aux-sidebar when Overview Plugins submenu opens Git Graph');
+
+  // 2. Async Radix + menu (geometry-only SVG) opens via pointerdown with zero .click() double-toggle
+  const radixRes = await runScenario('radix-async-plus');
+  assert.equal(radixRes.sidecarClicks, 1, 'Async Radix + menu must click Git Graph collection item');
+  assert.equal(radixRes.pointerDownEvents, 1, 'Async Radix + trigger must receive pointerdown');
+  assert.equal(radixRes.newTabDirectClicks, 0, 'Must not double-toggle Radix + trigger with synchronous .click()');
+
+  // 3. More actions (⋯) > 插件 submenu opens Git Graph
+  const moreRes = await runScenario('more-actions-plugins');
+  assert.equal(moreRes.sidecarClicks, 1, 'More actions > 插件 submenu must click Git Graph');
+  assert.equal(moreRes.pointerDownEvents >= 1, true, 'More actions trigger must receive pointerdown');
+  assert.equal(moreRes.hoverEvents >= 1, true, 'Plugins submenu item must receive hover events');
+});
+
+
