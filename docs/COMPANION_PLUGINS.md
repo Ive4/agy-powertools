@@ -437,7 +437,9 @@ Powertools invokes `node <entry> <action>`, writes a single JSON line to `stdin`
 
 - **`render`**：`{ protocolVersion: 1, id, op: "render", slot: "overview" | "composer", conversationId, workspacePaths, language, force, dataDir }`
   - `overview` 返回 `{ id, ok: true, hidden, title, badge, badgeTone, defaultOpen, headerActions, rows, emptyText, notice }`
-  - `composer` 返回 `{ id, ok: true, hidden, items: [{ id, icon, label, sublabel, tone, tooltip, tags, popover }] }`
+    - 行对象支持可选 `iconTone`（白名单色调 ENUM），以及单行紧凑模式（`badges: []` 且所有 `actions` 仅为无文字的 `icon` 按钮时，操作按钮内联在右侧并省略第二行）。
+  - `composer` 返回 `{ id, ok: true, hidden, items: [{ id, icon, label, sublabel, inline?: { icon?, label?, sublabel? }, tone, tooltip, tags, popover }] }`
+    - 当宿主已渲染单行输入框状态栏并将插槽内联并排时，优先应用 `inline` 中的字段覆盖（例如隐藏重复的仓库名与分支名，仅保留状态标签），独立挂载时仍使用外层字段。
 - **`picker`**：`{ protocolVersion: 1, id, op: "picker", slot, pickerId, rowId, conversationId, workspacePaths, language, dataDir }`
   - 返回 `{ id, ok: true, options: [{ id, label, sublabel, group, current, disabled }] }`
 - **`action`**：`{ protocolVersion: 1, id, op: "action", slot, actionId, rowId, value, conversationId, workspacePaths, language, dataDir }`
@@ -451,6 +453,8 @@ Independent plugins (both `agy-powertools-mods-*` and standard Antigravity plugi
 
 - **Explicit local trust & per-slot toggles**: Discovery never spawns a worker. Users must opt in via **Settings -> Advanced -> Plugins for Powertools -> Enable host UI slots** (stored locally in `trustedCompanionSlots`) and can toggle each declared slot independently (`disabledCompanionSlots`). Both keys are excluded from settings export/import and WebDAV sync.
 - **Safe declarative rendering**: Zero HTML, CSS, or script injection. Only whitelisted icon names (including `panel`) and semantic tones are accepted, all strings are sanitized and length-capped, and Powertools renders strictly with React `createElement`.
+- **Single-line compact rows & `iconTone`**: Overview and popover rows support optional `iconTone` (same whitelisted tones) to tint the row icon. When `badges` is empty and all row `actions` are icon-only (`label: ""`), Powertools renders a single compact row with inline icon buttons on the right.
+- **Single-row inline composer overrides**: Composer items may declare optional `inline: { icon?, label?, sublabel? }` overrides, applied when Powertools renders the slot inline inside an active single-line composer bar to avoid repeating context already shown.
 - **Optional `sidecar` metadata & `openSidecar`**: Declaring `sidecar: { title, id, handles }` lets the host route matching surface clicks (for example `handles: ["git"]`) to the companion plugin's sidebar tab instead of the OS file manager; returning `openSidecar` from an `action` takes precedence over `openPath` and focuses/opens the sidebar plugin pane.
 - **Workspace containment**: `openPath` returned by an `action` is verified against the active conversation's resolved `workspacePaths` before opening; out-of-workspace paths fail with `WORKSPACE_NOT_FOUND`.
 - **Persistent NDJSON worker**: Spawned with `shell: false` and scrubbed environment variables, correlated by `id` (512 KiB line cap), skipped on SSH windows, and terminated automatically after 90s idle or host shutdown.
