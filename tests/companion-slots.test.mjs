@@ -693,6 +693,18 @@ test('OverviewCompanionSlots and CompanionModsSection render slot cards, picker,
   assert.equal(actionCalls[1].actionId, 'switch-branch');
   assert.equal(actionCalls[1].value, 'local:feat');
 
+  // Whole-row click triggers titleActionId while ignoring nested button targets
+  const rowNode = ui.find(tree, 'agy-slot-ov-row-antigravity-git-worktree-0');
+  assert.equal(rowNode.props['data-clickable'], 'true');
+  const callsBeforeRow = actionCalls.length;
+  rowNode.props.onClick({ target: { closest: sel => (sel.includes('button') ? {} : null) } });
+  await new Promise(r => setImmediate(r));
+  assert.equal(actionCalls.length, callsBeforeRow, 'Nested button click inside row must be ignored by row handler');
+  rowNode.props.onClick({ target: { closest: () => null } });
+  await new Promise(r => setImmediate(r));
+  assert.equal(actionCalls.length, callsBeforeRow + 1);
+  assert.equal(actionCalls[actionCalls.length - 1].actionId, 'open-folder');
+
   // 2. CompanionModsSection exposes master trust + per-slot overview/composer toggles
   let sTree = ui.renderSettings();
   ui.find(sTree, 'agy-settings-cat-beta').props.onClick();
@@ -1268,3 +1280,440 @@ rl.on('line', line => {
     gitNoPlugin.dispose();
   }
 });
+
+test('inline composer slot overrides, zero insertBefore flicker, and hardened openCompanionSidecarPane matching', async t => {
+  // 1. sanitizeComposerSlotResponse preserves & sanitizes inline overrides and allows tags-only items
+  const sanitized = sanitizeComposerSlotResponse({
+    ok: true,
+    items: [
+      {
+        id: 'git-summary',
+        icon: 'branch',
+        label: 'PrismKit',
+        sublabel: 'main',
+        inline: { icon: '', label: '2仓 · ok', sublabel: '' },
+        tags: [{ text: '已同步', tone: 'ok' }]
+      },
+      {
+        id: 'tag-only',
+        tags: [{ text: 'clean', tone: 'ok' }]
+      }
+    ]
+  });
+  assert.equal(sanitized.hidden, false);
+  assert.equal(sanitized.items.length, 2);
+  assert.deepEqual(sanitized.items[0].inline, { icon: '', label: '2仓 - ok', sublabel: '' });
+  assert.equal(sanitized.items[1].id, 'tag-only');
+
+  const tmp = makeTempDir('agy-slots-inline-');
+  t.after(tmp.clean);
+  const wsDir = join(tmp.dir, 'PrismKit');
+  mkdirSync(wsDir, { recursive: true });
+  const uiSrc = readFileSync(resolve('lib/native-ui.js'), 'utf8');
+
+  const findAll = (node, pred, out = []) => {
+    if (!node) return out;
+    if (Array.isArray(node)) { for (const c of node) findAll(c, pred, out); return out; }
+    if (typeof node === 'object') {
+      if (pred(node)) out.push(node);
+      for (const c of node.children || []) findAll(c, pred, out);
+    }
+    return out;
+  };
+  const findTid = (node, tid) => findAll(node, n => n?.props?.['data-testid'] === tid)[0] || null;
+  const collectText = node => {
+    if (node == null || node === false) return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(collectText).join('');
+    return collectText(node.children || []);
+  };
+
+  // 2. Single-row inline ComposerCompanionSlots inside ComposerGitPill + 0 insertBefore ping-pong
+  const runInlineTest = async ({ mode }) => {
+    let menuClicks = 0;
+    let tabClicks = 0;
+    let insertMoves = 0;
+    let menuOpened = false;
+    let menuItemNode = null;
+    const svgNoise = Array.from({ length: 30 }, () => ({ tagName: 'PATH', children: [], getAttribute: () => null }));
+    const svgEl = { tagName: 'SVG', children: svgNoise, getAttribute: () => null };
+    const textSpan = { tagName: 'SPAN', textContent: 'extensionGit Graph', children: [], getAttribute: () => null };
+    const ligatureTab = {
+      tagName: 'BUTTON',
+      textContent: '',
+      children: [svgEl, textSpan],
+      getAttribute: k => (k === 'role' ? 'tab' : null),
+      hasAttribute: () => false,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      click: () => { tabClicks += 1; }
+    };
+    const plusSvg = { tagName: 'SVG', className: 'lucide-plus', children: [], getAttribute: () => null };
+    const newTabBtn = {
+      tagName: 'BUTTON',
+      textContent: '',
+      children: [plusSvg],
+      getAttribute: k => (k === 'aria-haspopup' ? 'menu' : (k === 'data-state' ? (menuOpened ? 'open' : 'closed') : null)),
+      hasAttribute: () => false,
+      querySelector: sel => (sel.includes('plus') ? plusSvg : null),
+      querySelectorAll: () => [],
+      dispatchEvent: ev => {
+        if (ev?.type === 'pointerdown') {
+          menuOpened = true;
+          menuItemNode = {
+            tagName: 'BUTTON',
+            textContent: 'Git Graph',
+            children: [],
+            getAttribute: k => (k === 'role' ? 'menuitem' : null),
+            hasAttribute: () => false,
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            click: () => { menuClicks += 1; }
+          };
+        }
+      },
+      click: () => { menuOpened = true; }
+    };
+    const tabStrip = {
+      children: mode === 'svg-ligature' ? [ligatureTab] : [],
+      querySelectorAll: () => []
+    };
+    const tabBar = {
+      nextElementSibling: {},
+      querySelector: sel => {
+        if (sel.includes('overflow-x-auto')) return tabStrip;
+        return null;
+      },
+      querySelectorAll: sel => (mode === 'radix-plus' && sel.includes('button') ? [newTabBtn] : [])
+    };
+    const nativeAux = {
+      offsetWidth: 420,
+      clientWidth: 420,
+      getBoundingClientRect: () => ({ width: 420, left: 700, right: 1120 }),
+      querySelector: sel => (sel.includes('border-b') ? tabBar : null),
+      querySelectorAll: () => []
+    };
+    const auxSplit = {
+      clientWidth: 1120,
+      children: [{}, {}, nativeAux],
+      getBoundingClientRect: () => ({ width: 1120, left: 0, right: 1120 }),
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+
+    let trackMoves = false;
+    const makeDomNode = (tag = 'div') => {
+      const node = {
+        tagName: tag.toUpperCase(),
+        isConnected: true,
+        childNodes: [],
+        children: [],
+        dataset: {},
+        style: { setProperty: () => {}, removeProperty: () => {}, getPropertyValue: () => '' },
+        parentElement: null,
+        nextSibling: null,
+        _queries: {},
+        get firstChild() { return this.childNodes[0] || null; },
+        insertBefore(child, ref) {
+          if (trackMoves && node === pane) insertMoves += 1;
+          const prevIdx = this.childNodes.indexOf(child);
+          if (prevIdx >= 0) this.childNodes.splice(prevIdx, 1);
+          child.parentElement = this;
+          child.isConnected = true;
+          const idx = ref ? this.childNodes.indexOf(ref) : -1;
+          if (idx >= 0) this.childNodes.splice(idx, 0, child);
+          else this.childNodes.push(child);
+          this.children = this.childNodes;
+          for (let i = 0; i < this.childNodes.length; i++) this.childNodes[i].nextSibling = this.childNodes[i + 1] || null;
+          return child;
+        },
+        append(...nodes) { for (const n of nodes) if (n && typeof n === 'object') this.insertBefore(n, null); },
+        appendChild(n) { return this.insertBefore(n, null); },
+        remove() {
+          this.isConnected = false;
+          if (!this.parentElement) return;
+          this.parentElement.childNodes = this.parentElement.childNodes.filter(c => c !== this);
+          this.parentElement.children = this.parentElement.childNodes;
+          for (let i = 0; i < this.parentElement.childNodes.length; i++) {
+            this.parentElement.childNodes[i].nextSibling = this.parentElement.childNodes[i + 1] || null;
+          }
+        },
+        setAttribute(k, v) { if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); },
+        getAttribute(k) { if (k === 'data-agy-powertools-root') return this.dataset.agyPowertoolsRoot || ''; return ''; },
+        hasAttribute: () => false,
+        removeAttribute: () => {},
+        matches: sel => sel === '.surface-composer-card' && node === card,
+        closest: sel => (sel === '.surface-composer-card' ? card : null),
+        querySelector: sel => node._queries[sel]?.[0] || null,
+        querySelectorAll: sel => node._queries[sel] || []
+      };
+      return node;
+    };
+    const pane = makeDomNode('div');
+    const card = makeDomNode('div');
+    const footer = makeDomNode('div');
+    const anchor = makeDomNode('div');
+    const modelTrigger = makeDomNode('button');
+    modelTrigger.textContent = 'Model';
+    card._queries['[data-testid="model-selector-trigger"]'] = [modelTrigger];
+    footer.insertBefore(anchor, null);
+    anchor.insertBefore(modelTrigger, null);
+    card.insertBefore(footer, null);
+    pane.insertBefore(card, null);
+
+    const renderedByMount = new Map();
+    const states = new Map();
+    const effectQueue = [];
+    let curKey = 'root';
+    let hookI = 0;
+    const renderTree = (key, el) => {
+      if (!el || typeof el !== 'object') return el;
+      if (Array.isArray(el)) return el.map((c, i) => renderTree(`${key}[${i}]`, c));
+      if (typeof el.type === 'function') {
+        const prevKey = curKey;
+        const prevI = hookI;
+        curKey = `${key}:${el.type.name || 'fn'}`;
+        hookI = 0;
+        let out;
+        try { out = el.type({ ...(el.props || {}), children: el.children }); }
+        finally { curKey = prevKey; hookI = prevI; }
+        return renderTree(`${key}:out`, out);
+      }
+      return { ...el, children: (el.children || []).map((c, i) => renderTree(`${key}.${i}`, c)) };
+    };
+    class FakeEvent {
+      constructor(type, init = {}) { this.type = type; Object.assign(this, init); }
+    }
+    const dirtyGitObj = {
+      available: true, missing: false, isWorktree: false,
+      repoName: 'PrismKit', folderName: 'PrismKit', branch: 'main',
+      detached: false, headSha: '', operation: '', path: wsDir, gitRootPath: wsDir
+    };
+    const settingsObj = {
+      enabled: true, language: 'zh-CN', contextRing: false, composerGitBar: true,
+      trustedCompanionSlots: ['antigravity-git-worktree'], disabledCompanionSlots: []
+    };
+    const doc = {
+      readyState: 'complete', visibilityState: 'visible',
+      documentElement: { style: { setProperty: () => {}, removeProperty: () => {} }, setAttribute: () => {}, removeAttribute: () => {}, getAttribute: () => '', toggleAttribute: () => {}, hasAttribute: () => false },
+      body: makeDomNode('body'), head: makeDomNode('head'),
+      createElement: t => makeDomNode(t), createElementNS: (_, t) => makeDomNode(t),
+      createTextNode: t => ({ textContent: t }), getElementById: () => null,
+      addEventListener: () => {}, removeEventListener: () => {},
+      querySelector: sel => (sel === '[data-testid="aux-pane-split"]' ? auxSplit : null),
+      querySelectorAll: sel => {
+        if (sel === '[data-testid="model-selector-trigger"]') return [modelTrigger];
+        if (mode === 'radix-plus' && sel.includes('[role="menuitem"]') && menuOpened && menuItemNode) return [menuItemNode];
+        return [];
+      }
+    };
+    const ctx = vm.createContext({
+      document: doc, window: null,
+      PointerEvent: FakeEvent, MouseEvent: FakeEvent,
+      location: { pathname: '/c/conv-inline-1', href: 'app://local/c/conv-inline-1', search: '' },
+      navigator: { language: 'zh-CN' },
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      MutationObserver: class { observe() {} disconnect() {} },
+      ResizeObserver: class { observe() {} disconnect() {} },
+      getComputedStyle: () => ({ display: 'flex', flexDirection: 'column', visibility: 'visible' }),
+      AbortController, setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {}, queueMicrotask,
+      Date, JSON, Map, Set, WeakMap, Symbol, Promise, URL, Math, Number, String, Boolean, Array, Object, RegExp, Error, console,
+      HC: props => ({ type: 'popover', props, children: props.children }),
+      IC: props => ({ type: 'popover-trigger', props, children: props.children }),
+      JC: props => ({ type: 'popover-content', props, children: props.children }),
+      React: {
+        Fragment: Symbol('Fragment'),
+        createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+        useState: init => {
+          const sk = `${curKey}:s:${hookI++}`;
+          if (!states.has(sk)) states.set(sk, typeof init === 'function' ? init() : init);
+          return [states.get(sk), next => states.set(sk, typeof next === 'function' ? next(states.get(sk)) : next)];
+        },
+        useRef: init => {
+          const rk = `${curKey}:r:${hookI++}`;
+          if (!states.has(rk)) states.set(rk, { current: init });
+          return states.get(rk);
+        },
+        useMemo: fn => fn(),
+        useSyncExternalStore: (_, snap) => snap(),
+        useEffect: fn => { effectQueue.push(fn); }
+      },
+      ReactDOM: {
+        createRoot: mountEl => ({
+          render: tree => { renderedByMount.set(mountEl, renderTree(mountEl.dataset.agyPowertoolsRoot || 'r', tree)); },
+          unmount: () => { renderedByMount.delete(mountEl); }
+        })
+      },
+      __agyNativeAdapter: {
+        wrap: el => el, fiber: () => null, composerCascadeId: () => 'conv-inline-1',
+        installPage: () => true, router: () => ({ navigate: async () => {} }), overview: () => null
+      },
+      __agyInitialSettings: settingsObj,
+      __agyPowertoolsHost: raw => {
+        const req = JSON.parse(raw);
+        queueMicrotask(() => {
+          let reply = { ok: true };
+          if (req.method === 'settings.get') reply = settingsObj;
+          else if (req.method === 'state') reply = { conversationId: 'conv-inline-1', workspace: { path: wsDir }, turns: [], requests: [] };
+          else if (req.method === 'companionSlots.list') reply = {
+            ok: true,
+            providers: [{ modId: 'antigravity-git-worktree', id: 'git-worktree', modName: 'Git Graph', trusted: true, sidecar: { title: 'Git Graph', id: 'panel', handles: ['git'] } }],
+            skipped: []
+          };
+          else if (req.method === 'companionSlots.render' && req.slot === 'composer') reply = {
+            enabled: true, ok: true,
+            providers: [{
+              modId: 'antigravity-git-worktree', providerId: 'git-worktree', hidden: false,
+              items: [{
+                id: 'git-summary', icon: 'branch', label: 'PrismKit', sublabel: 'main',
+                inline: { icon: '', label: '', sublabel: '' },
+                tags: [{ text: '已同步', tone: 'ok' }],
+                popover: { title: '仓库与分支', headerActions: [{ id: 'open-panel', label: '打开面板', icon: 'panel' }], rows: [] }
+              }]
+            }]
+          };
+          else if (req.method === 'git.context') reply = {
+            enabled: true, gitSig: 'sig-inline',
+            workspace: { path: wsDir, folders: [{ name: 'PrismKit', path: wsDir, git: dirtyGitObj }], git: dirtyGitObj },
+            git: dirtyGitObj
+          };
+          ctx.__agyPowertoolsReceive?.(req.id, reply);
+        });
+      }
+    });
+    ctx.window = ctx;
+    vm.runInContext(uiSrc, ctx);
+    for (let i = 0; i < 6; i++) {
+      await new Promise(r => setImmediate(r));
+      while (effectQueue.length) effectQueue.shift()();
+    }
+    const mountedKinds = [...renderedByMount.keys()].map(m => m.dataset.agyPowertoolsRoot);
+    const composerBarKinds = mountedKinds.filter(k => k.startsWith('composer-'));
+    const gitTree = [...renderedByMount.entries()].find(([m]) => m.dataset.agyPowertoolsRoot === 'composer-git')?.[1];
+    assert.deepEqual(composerBarKinds, ['composer-git'], 'Must mount only 1 unified composer-git root (no standalone slot bar)');
+    assert.ok(gitTree);
+    assert.match(gitTree.props.className, /\bhas-inline-slots\b/, 'ComposerGitPill must enable single-line has-inline-slots layout');
+    const inlineSlotPill = findTid(gitTree, 'agy-composer-companion-slots');
+    assert.ok(inlineSlotPill, 'ComposerCompanionSlots must render inline inside ComposerGitPill');
+    assert.match(inlineSlotPill.props.className, /\bis-inline\b/);
+    assert.equal(collectText(findTid(inlineSlotPill, 'agy-composer-slot-item-antigravity-git-worktree-git-summary')), '已同步', 'Inline override must suppress duplicate repo/branch text');
+
+    // Repeated mount() cycles via syncSettings must cause zero insertBefore moves on pane
+    trackMoves = true;
+    for (let i = 0; i < 4; i++) {
+      await ctx.__agyPowertools.syncSettings({ compactMode: i % 2 === 0 });
+      await new Promise(r => setImmediate(r));
+    }
+    assert.equal(insertMoves, 0, 'Repeated mount cycles must perform 0 insertBefore moves');
+
+    // Trigger openCompanionSidecarPane via ComposerGitPill folder click
+    const folderBtn = findTid(gitTree, 'agy-composer-git-folder');
+    folderBtn.props.onClick();
+    await new Promise(r => setTimeout(r, 120));
+    if (mode === 'svg-ligature') {
+      assert.equal(tabClicks, 1, 'SVG-heavy tab with ligature prefix must match and be clicked');
+    } else {
+      assert.equal(menuClicks, 1, 'Radix Lucide-plus menu trigger must receive pointerdown and click menuitem');
+    }
+    ctx.__agyPowertools.dispose();
+  };
+
+  await runInlineTest({ mode: 'svg-ligature' });
+  await runInlineTest({ mode: 'radix-plus' });
+});
+
+test('sanitizeOverviewSlotResponse preserves valid row iconTone and OverviewSlotCard renders compact single-line rows', async () => {
+  const sanitized = sanitizeOverviewSlotResponse({
+    title: 'Repos',
+    rows: [
+      { id: 'r-ok', title: 'ok', icon: 'folder', iconTone: 'ok', badges: [], actions: [] },
+      { id: 'r-warn', title: 'warn', icon: 'folder', iconTone: 'warn', badges: [], actions: [] },
+      { id: 'r-info', title: 'info', icon: 'folder', iconTone: 'info', badges: [], actions: [] },
+      { id: 'r-err', title: 'err', icon: 'folder', iconTone: 'error', badges: [], actions: [] },
+      { id: 'r-neutral', title: 'neutral', icon: 'folder', iconTone: 'neutral', badges: [], actions: [] },
+      { id: 'r-bad', title: 'bad', icon: 'folder', iconTone: 'rainbow', badges: [], actions: [] }
+    ]
+  });
+  assert.equal(sanitized.rows[0].iconTone, 'ok');
+  assert.equal(sanitized.rows[1].iconTone, 'warn');
+  assert.equal(sanitized.rows[2].iconTone, 'info');
+  assert.equal(sanitized.rows[3].iconTone, 'error');
+  assert.equal(Object.hasOwn(sanitized.rows[4], 'iconTone'), false);
+  assert.equal(Object.hasOwn(sanitized.rows[5], 'iconTone'), false);
+
+  const actionCalls = [];
+  const ui = createPanelsHarness(
+    {
+      enabled: true,
+      language: 'zh-CN',
+      trustedCompanionSlots: ['antigravity-git-worktree'],
+      disabledCompanionSlots: []
+    },
+    {
+      companionSlotsForConversation: () => ({
+        providers: [{
+          modId: 'antigravity-git-worktree',
+          providerId: 'git-worktree',
+          displayName: { 'zh-CN': 'Git 仓库', en: 'Git Repos' },
+          hidden: false,
+          title: '仓库与分支',
+          badge: '未提交 2',
+          badgeTone: 'warning',
+          defaultOpen: true,
+          headerActions: [],
+          rows: [{
+            id: '/repo/demo',
+            title: 'demo',
+            icon: 'folder',
+            iconTone: 'warn',
+            titleActionId: 'open-panel',
+            tooltip: '未提交 2',
+            badges: [],
+            picker: { id: 'branch', actionId: 'switch-branch', label: 'main', disabled: false },
+            actions: [{ id: 'commit', label: '', icon: 'commit', tone: 'active', tooltip: '一键提交' }]
+          }],
+          emptyText: '',
+          notice: ''
+        }]
+      }),
+      runCompanionSlotAction: async payload => {
+        actionCalls.push(payload);
+        return { ok: true, message: 'ok', refresh: false };
+      },
+      listCompanionMods: async () => ({ ok: true, mods: [] })
+    }
+  );
+
+  const tree = ui.renderOverviewSlots();
+  assert.ok(tree);
+  const findByClass = (node, cls) => {
+    if (!node || typeof node !== 'object') return null;
+    if (String(node.props?.className || '').split(/\s+/).includes(cls)) return node;
+    const kids = Array.isArray(node.children) ? node.children : (node.props?.children ? [].concat(node.props.children) : []);
+    for (const k of kids) {
+      const hit = findByClass(k, cls);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const rowNode = ui.find(tree, 'agy-slot-ov-row-antigravity-git-worktree-0');
+  assert.match(rowNode.props.className, /\bis-compact\b/);
+  const icoNode = findByClass(rowNode, 'pt-ov-slot-ico');
+  assert.equal(icoNode?.props['data-tone'], 'warn');
+  const rightNode = findByClass(rowNode, 'pt-ov-slot-right');
+  assert.ok(rightNode, 'Picker and inline icon actions must sit in .pt-ov-slot-right');
+  assert.equal(findByClass(rowNode, 'pt-ov-slot-meta'), null, 'Compact row must omit .pt-ov-slot-meta');
+  const actBtn = ui.find(rightNode, 'agy-slot-ov-act-antigravity-git-worktree-0-commit');
+  assert.ok(actBtn);
+  assert.match(actBtn.props.className, /\bis-icon\b/);
+
+  let stopped = false;
+  actBtn.props.onClick({ stopPropagation: () => { stopped = true; } });
+  await new Promise(r => setImmediate(r));
+  assert.equal(stopped, true, 'Inline icon action click must stop propagation so row titleActionId does not fire');
+  assert.equal(actionCalls.length, 1);
+  assert.equal(actionCalls[0].actionId, 'commit');
+  ui.dispose();
+});
+
