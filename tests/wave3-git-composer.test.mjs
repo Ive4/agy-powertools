@@ -1032,15 +1032,15 @@ test('ComposerGitPill renders uncommitted and sync summary chips for single-repo
     gitSig: gitContextSignature(singleGit)
   });
   assert.match(single.pillText, /未提交 3/);
-  assert.match(single.pillText, /↓1/);
-  assert.match(single.pillText, /↑2/);
+  assert.match(single.pillText, /未推 ↑2/);
+  assert.match(single.pillText, /待同步 ↓1/);
   assert.equal(FORBIDDEN_DOTS.test(single.pillText), false);
   assert.equal(FORBIDDEN_DOTS.test(single.tips), false);
 
-  // (b) Multi-repo summary (2 dirty repos totaling 4 files + 1 clean repo, ↓1 ↑2)
+  // (b) Multi-repo summary (2 dirty repos totaling 4 files + 1 unpublished clean repo, ↑2 ↓1 未发布 1)
   const repo1 = { ...singleGit, repoName: 'r1', folderName: 'r1', path: 'D:/work/r1', gitRootPath: 'D:/work/r1', uncommitted: 2, staged: 1, unstaged: 1, untracked: 0, ahead: 2, behind: 0 };
   const repo2 = { ...singleGit, repoName: 'r2', folderName: 'r2', path: 'D:/work/r2', gitRootPath: 'D:/work/r2', uncommitted: 2, staged: 0, unstaged: 1, untracked: 1, ahead: 0, behind: 1 };
-  const repo3 = { ...singleGit, repoName: 'r3', folderName: 'r3', path: 'D:/work/r3', gitRootPath: 'D:/work/r3', uncommitted: 0, staged: 0, unstaged: 0, untracked: 0, ahead: 0, behind: 0 };
+  const repo3 = { ...singleGit, repoName: 'r3', folderName: 'r3', path: 'D:/work/r3', gitRootPath: 'D:/work/r3', uncommitted: 0, staged: 0, unstaged: 0, untracked: 0, ahead: 0, behind: 0, hasUpstream: false, upstream: '' };
   const folders = [
     { name: 'r1', path: 'D:/work/r1', git: repo1 },
     { name: 'r2', path: 'D:/work/r2', git: repo2 },
@@ -1053,8 +1053,9 @@ test('ComposerGitPill renders uncommitted and sync summary chips for single-repo
     gitSig: 'multi-1'
   });
   assert.match(multi.pillText, /未提交 4 \(2仓\)/);
-  assert.match(multi.pillText, /↓1/);
-  assert.match(multi.pillText, /↑2/);
+  assert.match(multi.pillText, /未推 ↑2/);
+  assert.match(multi.pillText, /待同步 ↓1/);
+  assert.match(multi.pillText, /未发布 1/);
   assert.equal(FORBIDDEN_DOTS.test(multi.pillText), false);
   assert.equal(FORBIDDEN_DOTS.test(multi.tips), false);
 
