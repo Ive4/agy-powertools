@@ -1253,6 +1253,43 @@ rl.on('line', line => {
     gitMultiWithPlugin.dispose();
   }
 
+  // 4b-trusted. Multi-folder ComposerGitPill WITH trusted git companion sends open-panel rowId AND opens sidebar tab
+  const gitMultiTrusted = await runUiScenario({
+    settingsObj: { enabled: true, language: 'zh-CN', composerGitBar: true, trustedCompanionSlots: ['antigravity-git-worktree'], disabledCompanionSlots: [] },
+    slotProviders: [{ modId: 'antigravity-git-worktree', id: 'git-worktree', modName: 'Git Graph', trusted: true, slots: ['overview'], sidecar: { title: 'Git Graph', id: 'panel', handles: ['git'] } }],
+    gitData: {
+      enabled: true,
+      gitSig: 'sig-multi-trusted',
+      workspace: {
+        path: wsDir,
+        folders: [
+          { name: 'ws', path: wsDir, git: dirtyGitObj },
+          { name: 'sub-repo', path: wsDir2, git: secondGitObj }
+        ],
+        git: dirtyGitObj
+      },
+      git: dirtyGitObj
+    }
+  });
+  try {
+    const trees = gitMultiTrusted.rerenderAll();
+    const rows = trees.flatMap(tr => findAll(tr, n => n?.props?.className === 'agy-git-branch-row'));
+    assert.ok(rows.length >= 2, 'Expected multi-folder popover rows for trusted companion');
+    rows[1].props.onClick();
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    assert.equal(gitMultiTrusted.getSidecarTabClicks(), 1, 'Trusted multi-folder row click must focus sidebar plugin tab');
+    const openPanelCall = gitMultiTrusted.rpcCalls.find(c => c.method === 'companionSlots.action' && c.actionId === 'open-panel');
+    assert.ok(openPanelCall, 'Trusted git companion must receive companionSlots.action open-panel');
+    assert.equal(openPanelCall.rowId, wsDir2, 'open-panel rowId must match clicked folder path');
+    assert.equal(openPanelCall.slot, 'overview');
+    assert.equal(openPanelCall.modId, 'antigravity-git-worktree');
+    assert.equal(openPanelCall.providerId, 'git-worktree');
+    assert.equal(gitMultiTrusted.rpcCalls.some(c => c.method === 'git.openFolder'), false, 'Must send 0 git.openFolder RPCs when trusted git companion exists');
+  } finally {
+    gitMultiTrusted.dispose();
+  }
+
   // 4c. ComposerGitPill WITHOUT git companion plugin keeps git.openFolder fallback
   const cleanGitObj = { ...dirtyGitObj, uncommitted: 0, unstaged: 0 };
   const gitNoPlugin = await runUiScenario({
