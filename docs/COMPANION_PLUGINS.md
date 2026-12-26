@@ -343,3 +343,66 @@ Powertools invokes `node <entry> <action>`, writes a single JSON line to `stdin`
      - Top-level token fields on `usage` (or nested `usage: { ... }` on `usage` / `done`) represent **cumulative** token usage for the run.
      - Multi-step tool-calling adapters should also emit optional `lastUsage` (alias `contextUsage`) with the **latest single-step LLM call** usage so Powertools computes `contextWindow.usedTokens` and cache hit rate from the current prompt window rather than cumulative totals (when omitted, Powertools falls back to cumulative `usage.inputTokens`, or `totalTokens` if `inputTokens` is `0`).
      - `inputTokens` MUST include `cachedInputTokens` (total input tokens, with `cachedInputTokens <= inputTokens`) so `newInputTokens` and `cacheHitPercent` remain accurate.
+
+---
+
+### 7. 宿主 UI 插槽协议 v1 (`powertools-slots.json`)
+
+独立插件（包括 `agy-powertools-mods-*` 与常规 Antigravity 插件）无需自行连接 CDP 或注入宿主 DOM，只需在插件根目录放置声明文件 `powertools-slots.json`，即可通过纯安全 JSON 协议向 Powertools 的 **概览（`overview`）** 与 **输入框上方（`composer`）** 挂载交互卡片。
+
+#### 清单格式（`powertools-slots.json`，上限 `32 KiB`，拒绝符号链接与目录越界）
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "git-worktree",
+  "displayName": {
+    "zh-CN": "Git 仓库与工作树",
+    "en": "Git Repositories & Worktrees"
+  },
+  "description": {
+    "zh-CN": "在概览与输入框展示多仓库状态，支持切分支、拉取、推送与一键提交。",
+    "en": "Show multi-repo status in Overview and Composer with branch switching, pull, push, and one-click commit."
+  },
+  "runtime": "node",
+  "entry": "sidecars/panel/powertools-slot-provider.mjs",
+  "slots": ["overview", "composer"],
+  "permissions": ["workspace-read", "workspace-write"],
+  "sidecar": {
+    "title": "Git Graph",
+    "id": "panel",
+    "handles": ["git"]
+  }
+}
+```
+
+- **显式本地信任与逐插槽开关**：发现 `powertools-slots.json` 后默认不启动子进程；用户必须在 **设置 -> 高级功能 -> 插件的插件** 中手动开启「启用宿主 UI 插槽」（保存在本机 `trustedCompanionSlots`），并可独立开关 `overview` / `composer`（保存在 `disabledCompanionSlots`）。两项配置均属于本机隔离字段，不随导出或 WebDAV 同步。
+- **零 HTML / CSS / JS 注入**：所有文本均经过控制字符清洗与长度截断，图标与色调仅允许白名单枚举（`folder` / `worktree` / `branch` / `git` / `refresh` / `pull` / `push` / `commit` / `check` / `alert` / `sparkles` / `panel`；`neutral` / `ok` / `info` / `warn` / `error` / `active` / `warning` / `critical`），严格由 React `createElement` 渲染。
+- **可选 `sidecar` 元数据与 `openSidecar` 跳转**：声明 `sidecar: { title, id, handles }` 后，宿主可将对应表面点击路由至该插件的侧边栏面板（例如 `handles: ["git"]`），不打开系统文件管理器；`action` 返回 `openSidecar` 时优先触发侧边栏标签页/面板切换，不会调用 `openPath`。
+- **工作区越界保护**：当 `action` 返回 `openPath` 时，Powertools 宿主会校验路径必须位于当前会话关联的本地工作区目录内，否则拒绝打开并返回 `WORKSPACE_NOT_FOUND`。
+- **SSH 窗口与空闲回收**：远端 SSH 窗口自动跳过；常驻 Node worker 采用 `shell: false` 与环境变量脱敏启动，空闲 90 秒或宿主退出时自动回收。
+
+#### NDJSON Stdio 协议（常驻 Worker）
+
+每行请求与响应均为单行 JSON（单行上限 `512 KiB`），通过 `id` 关联：
+
+- **`render`**：`{ protocolVersion: 1, id, op: "render", slot: "overview" | "composer", conversationId, workspacePaths, language, force, dataDir }`
+  - `overview` 返回 `{ id, ok: true, hidden, title, badge, badgeTone, defaultOpen, headerActions, rows, emptyText, notice }`
+  - `composer` 返回 `{ id, ok: true, hidden, items: [{ id, icon, label, sublabel, tone, tooltip, tags, popover }] }`
+- **`picker`**：`{ protocolVersion: 1, id, op: "picker", slot, pickerId, rowId, conversationId, workspacePaths, language, dataDir }`
+  - 返回 `{ id, ok: true, options: [{ id, label, sublabel, group, current, disabled }] }`
+- **`action`**：`{ protocolVersion: 1, id, op: "action", slot, actionId, rowId, value, conversationId, workspacePaths, language, dataDir }`
+  - 返回 `{ id, ok: true, message, refresh, openSidecar?, openPath? }` 或 `{ id, ok: false, error, refresh }`
+
+---
+
+### 7. Host UI Slots Protocol v1 (`powertools-slots.json`)
+
+Independent plugins (both `agy-powertools-mods-*` and standard Antigravity plugins) can contribute interactive cards to Powertools' **Overview (`overview`)** and **above-composer (`composer`)** surfaces via a declarative `powertools-slots.json` manifest instead of using CDP or injecting DOM directly.
+
+- **Explicit local trust & per-slot toggles**: Discovery never spawns a worker. Users must opt in via **Settings -> Advanced -> Plugins for Powertools -> Enable host UI slots** (stored locally in `trustedCompanionSlots`) and can toggle each declared slot independently (`disabledCompanionSlots`). Both keys are excluded from settings export/import and WebDAV sync.
+- **Safe declarative rendering**: Zero HTML, CSS, or script injection. Only whitelisted icon names (including `panel`) and semantic tones are accepted, all strings are sanitized and length-capped, and Powertools renders strictly with React `createElement`.
+- **Optional `sidecar` metadata & `openSidecar`**: Declaring `sidecar: { title, id, handles }` lets the host route matching surface clicks (for example `handles: ["git"]`) to the companion plugin's sidebar tab instead of the OS file manager; returning `openSidecar` from an `action` takes precedence over `openPath` and focuses/opens the sidebar plugin pane.
+- **Workspace containment**: `openPath` returned by an `action` is verified against the active conversation's resolved `workspacePaths` before opening; out-of-workspace paths fail with `WORKSPACE_NOT_FOUND`.
+- **Persistent NDJSON worker**: Spawned with `shell: false` and scrubbed environment variables, correlated by `id` (512 KiB line cap), skipped on SSH windows, and terminated automatically after 90s idle or host shutdown.
+
