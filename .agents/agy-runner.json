@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "displayName": "agy-powertools",
+  "services": [
+    {
+      "command": "npm run preview:native",
+      "cwd": ".",
+      "id": "native-preview",
+      "name": "Native 预览"
+    }
+  ],
+  "deliveries": [
+    {
+      "artifactPatterns": [
+        "dist/agy-powertools-v*.zip",
+        "dist/agy-powertools-v*.bundle.gz",
+        "dist/agy-powertools-v*.bundle.gz.sha256"
+      ],
+      "command": "npm run build:release",
+      "cwd": ".",
+      "id": "release-bundle",
+      "name": "发布打包",
+      "notifyOnFinish": true,
+      "postActions": [
+        {
+          "id": "open-release",
+          "kind": "open_file",
+          "label": "打开"
+        },
+        {
+          "command": "npm run install:local",
+          "id": "install-local",
+          "kind": "custom_command",
+          "label": "本机安装"
+        }
+      ]
+    }
+  ]
+}
