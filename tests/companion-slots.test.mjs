@@ -2055,4 +2055,78 @@ test('openCompanionSidecarPane opens sidecar in one step via Overview Plugins ho
   assert.equal(moreRes.hoverEvents >= 1, true, 'Plugins submenu item must receive hover events');
 });
 
+test('expanded runner icons and safe custom iconPaths are allowed while unsafe paths are stripped', () => {
+  const newIcons = ['play', 'stop', 'external', 'package', 'bolt', 'server', 'terminal', 'download', 'eye', 'eye-off', 'settings', 'sliders', 'link'];
+  const sanitized = sanitizeOverviewSlotResponse({
+    title: 'Runner',
+    rows: [
+      ...newIcons.map(icon => ({
+        id: `row-${icon}`,
+        title: icon,
+        icon,
+        badges: [],
+        actions: [{ id: `act-${icon}`, label: '', icon, tooltip: icon }]
+      })),
+      {
+        id: 'row-custom-valid',
+        title: 'Custom',
+        iconPaths: ['M7 5v14l11-7z'],
+        badges: [],
+        actions: [{ id: 'custom-act', label: '', iconPaths: ['M6 6h12v12H6z'], tooltip: 'Stop' }]
+      },
+      {
+        id: 'row-custom-unsafe',
+        title: 'Unsafe',
+        iconPaths: ['M0 0" onclick="alert(1)', '<script>alert(1)</script>'],
+        badges: [],
+        actions: [
+          { id: 'unsafe-act', label: '', iconPaths: ['javascript:void(0)'] },
+          { id: 'fallback-label-act', label: 'Run', iconPaths: ['<svg/>'] }
+        ]
+      }
+    ]
+  });
+
+  for (let i = 0; i < newIcons.length; i++) {
+    assert.equal(sanitized.rows[i].icon, newIcons[i]);
+    assert.equal(sanitized.rows[i].actions[0].icon, newIcons[i]);
+  }
+
+  const validRow = sanitized.rows[newIcons.length];
+  assert.deepEqual(validRow.iconPaths, ['M7 5v14l11-7z']);
+  assert.deepEqual(validRow.actions[0].iconPaths, ['M6 6h12v12H6z']);
+
+  const unsafeRow = sanitized.rows[newIcons.length + 1];
+  assert.equal('iconPaths' in unsafeRow, false);
+  assert.equal(unsafeRow.actions.length, 1);
+  assert.equal(unsafeRow.actions[0].id, 'fallback-label-act');
+  assert.equal('iconPaths' in unsafeRow.actions[0], false);
+
+  const harness = createPanelsHarness(
+    { trustedCompanionSlots: ['agy-runner'], disabledCompanionSlots: [] },
+    {
+      companionSlotsForConversation: () => ({
+        providers: [{
+          modId: 'agy-runner',
+          providerId: 'runner',
+          displayName: { 'zh-CN': 'Runner', en: 'Runner' },
+          hidden: false,
+          title: '运行与交付',
+          badge: '1/1',
+          badgeTone: 'ok',
+          defaultOpen: true,
+          headerActions: [],
+          rows: [validRow],
+          emptyText: '',
+          notice: ''
+        }]
+      })
+    }
+  );
+  const tree = harness.renderOverviewSlots();
+  const rowNode = harness.find(tree, 'agy-slot-ov-row-agy-runner-0');
+  assert.ok(rowNode, 'Custom iconPaths row must render');
+  assert.equal(rowNode.props.className, 'pt-ov-slot-row is-compact', 'Custom iconPaths icon-only action must render single-line compact');
+});
+
 
